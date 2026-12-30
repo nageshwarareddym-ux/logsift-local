@@ -15,6 +15,11 @@ class CLITests(unittest.TestCase):
         self.assertEqual(proc.returncode,0,proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["summary"]["counts"]["ERROR"],1)
 
+    def test_timezone_argument(self):
+        proc = subprocess.run([sys.executable, "-m", "logsift", "analyze", "-", "--timezone", "+05:30", "--format", "json"], input="2026-12-30 11:00:00 INFO [api] synthetic", text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["entries"][0]["timestamp"], "2026-12-30T05:30:00.000Z")
+
     def test_missing_file(self):
         proc = subprocess.run([sys.executable, "-m", "logsift", "analyze", "missing-file.log"], capture_output=True)
         self.assertNotEqual(proc.returncode,0)
@@ -55,6 +60,16 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertNotIn(b"password=demo",body)
         self.assertEqual(json.loads(body)["summary"]["counts"]["ERROR"],1)
+
+    def test_middleware_sample_and_timezone(self):
+        status, _, body = self.request("GET", "/middleware.log")
+        self.assertEqual(status, 200)
+        self.assertIn(b"WFLYCTL0013", body)
+        status, _, body = self.request("POST", "/api/analyze", "2026-12-30 11:00:00,123 INFO [org.jboss.as.server] (main) demo", {"Content-Type": "text/plain", "X-LogSift-Timezone": "+05:30"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["entries"][0]["timestamp"], "2026-12-30T05:30:00.123Z")
+        status, _, _ = self.request("POST", "/api/analyze", "INFO demo", {"Content-Type": "text/plain", "X-LogSift-Timezone": "invalid"})
+        self.assertEqual(status, 400)
 
     def test_disallow_foreign_origin(self):
         status,_,_=self.request("POST","/api/analyze","INFO hello",{"Content-Type":"text/plain","Origin":"https://example.invalid"})

@@ -2,7 +2,8 @@
 const $ = id => document.getElementById(id);
 const LEVELS = ["FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE", "UNKNOWN"];
 const fmt = new Intl.NumberFormat("en");
-const state = {report: null, file: "", page: 0, size: 25, group: null, allIssues: false, busy: false};
+const FORMATS = {"spring-boot":"Spring Boot","wildfly-jboss":"WildFly / JBoss","json":"JSON","http-access":"HTTP access","text":"Plain text","unknown":"Unknown"};
+const state = {report: null, file: "", page: 0, size: 25, group: null, code: null, allIssues: false, allCodes: false, busy: false};
 const safe = value => value == null ? "" : String(value);
 function el(tag, cls, text) {
   const item = document.createElement(tag);
@@ -11,9 +12,9 @@ function el(tag, cls, text) {
   return item;
 }
 function pill(level) { return el("span", "pill " + level, level); }
-function timeLabel(value) {
-  if (!value) return "—";
-  return value.replace("T", " ").replace(/\.\d+Z$/, "").replace(/Z$/, "");
+function timeLabel(value, clockTime = "") {
+  if (!value) return clockTime ? clockTime + " (date unknown)" : "—";
+  return value.replace("T", " ").replace(/Z$/, "");
 }
 function setStatus(message, error = false) {
   $("input-status").textContent = message;
@@ -21,7 +22,7 @@ function setStatus(message, error = false) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ["analyze", "demo", "file-input"]) $(id).disabled = busy;
+  for (const id of ["analyze", "demo", "middleware-demo", "file-input", "naive-offset"]) $(id).disabled = busy;
   $("dropzone").setAttribute("aria-busy", String(busy));
   $("analyze").textContent = busy ? "Analyzing…" : "Analyze logs →";
   for (const id of ["clear", "export-csv", "export-json"]) $(id).disabled = busy || !state.report;
@@ -29,9 +30,12 @@ function setBusy(busy) {
 function resetFilters() {
   state.page = 0;
   state.group = null;
+  state.code = null;
   state.allIssues = false;
+  state.allCodes = false;
   $("search").value = "";
   $("level-filter").value = "";
+  $("format-filter").value = "";
 }
 async function analyzeText(text, filename, demo = false) {
   if (state.busy) return;
@@ -40,13 +44,13 @@ async function analyzeText(text, filename, demo = false) {
   setBusy(true);
   setStatus("Parsing and grouping events…");
   try {
-    const response = await fetch("/api/analyze", {method: "POST", headers: {"Content-Type": "text/plain; charset=utf-8"}, body: text});
+    const response = await fetch("/api/analyze", {method: "POST", headers: {"Content-Type": "text/plain; charset=utf-8", "X-LogSift-Timezone": $("naive-offset").value.trim() || "UTC"}, body: text});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Analysis failed.");
     state.report = result;
     state.file = filename;
     resetFilters();
-    $("source-name").textContent = (demo ? "Demo data · " : "") + filename + " · Redacted report";
+    $("source-name").textContent = (demo ? "Demo data · " : "") + filename + " · Redacted report · naive timestamps: " + result.summary.naive_timezone;
     $("log-input").value = "";
     render();
     setStatus("Analyzed " + fmt.format(result.summary.entries) + " events.");
@@ -54,11 +58,11 @@ async function analyzeText(text, filename, demo = false) {
     setStatus(err.message || "Unable to analyze logs.", true);
   } finally { setBusy(false); }
 }
-async function loadDemo() {
+async function loadDemo(filename = "sample.log") {
   try {
-    const response = await fetch("/sample.log");
+    const response = await fetch("/" + filename);
     if (!response.ok) throw new Error("Unable to load example.");
-    await analyzeText(await response.text(), "sample.log", true);
+    await analyzeText(await response.text(), filename, true);
   } catch (err) { setStatus(err.message, true); }
 }
 async function openFile(file) {
@@ -99,14 +103,14 @@ function drawTimeline() {
   $("chart-empty").hidden = !!buckets.length;
   if (!buckets.length) {
     $("timeline-caption").textContent = "Events by time (UTC)";
-    $("chart-summary").textContent = "";
+    $("chart-summary").textContent = state.report?.diagnostics.clock_only_entries ? "Time-only events have no date and cannot be plotted." : "";
     return;
   }
   const step = timeline.bucket_seconds;
   const bucketName = step < 3600 ? (step/60) + " min" : step < 86400 ? (step/3600) + " hr" : (step/86400).toFixed(step % 86400 ? 1 : 0) + " day";
   $("timeline-caption").textContent = bucketName + " buckets · UTC";
   const timed = state.report.summary.timestamped_entries;
-  $("chart-summary").textContent = fmt.format(timed) + " timestamped entries · " + fmt.format(state.report.summary.entries - timed) + " without timestamps";
+  $("chart-summary").textContent = fmt.format(timed) + " timestamped entries · " + fmt.format(state.report.summary.entries - timed) + " without dated timestamps";
   const left = 35, right = 8, top = 7, bottom = 30, yBase = h - bottom, graphH = h - top - bottom;
   const maximum = Math.max(1, ...buckets.map(b => LEVELS.reduce((sum,level) => sum+b[level],0)));
   const tick = Math.max(1, Math.ceil(maximum/4));
@@ -154,7 +158,7 @@ function renderSeverity() {
     wrap.append(meter);button.append(title,wrap,el("span","sev-count",fmt.format(count)));
     button.addEventListener("click",()=>{
       $("level-filter").value=$("level-filter").value===level?"":level;
-      state.page=0;state.group=null;renderFilters();renderIssues();renderEntries();
+      state.page=0;state.group=null;state.code=null;renderFilters();renderIssues();renderEntries();
       $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
     });
     root.append(button);
@@ -175,26 +179,63 @@ function renderIssues() {
     button.type="button";
     const severity=el("div");severity.append(pill(group.level));
     const desc=el("span","issue-description");
-    desc.append(el("span","issue-message",group.example),el("span","issue-context",(group.source||"Unknown source")+" · First example line "+group.lines[0]));
+    desc.append(el("span","issue-message",group.example),el("span","issue-context",[group.source||"Unknown source",group.subsystem,group.application,"First example line "+group.lines[0]].filter(Boolean).join(" · ")));
     const count=el("span","occurrences");count.append(el("strong",null,fmt.format(group.count)),document.createTextNode(group.count===1?"occurrence":"occurrences"));
     button.append(severity,desc,count,el("span","issue-arrow","›"));
     button.addEventListener("click",()=>{
-      state.group=group.id;state.page=0;$("search").value="";$("level-filter").value="";
+      state.group=group.id;state.code=null;state.page=0;$("search").value="";$("level-filter").value="";$("format-filter").value="";
       renderFilters();renderIssues();renderEntries();
       $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
     });
     root.append(button);
   }
 }
+function selectDiagnostic(format, code) {
+  state.group=null;state.code=code;state.page=0;
+  $("search").value="";$("level-filter").value="";$("format-filter").value=format;
+  renderFilters();renderIssues();renderEntries();
+  $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderDiagnostics() {
+  const diagnostics=state.report?.diagnostics;
+  const formats=$("detected-formats"), codes=$("diagnostic-codes");
+  formats.replaceChildren();codes.replaceChildren();
+  const items=Object.entries(diagnostics?.formats||{}).sort((a,b)=>b[1]-a[1]);
+  for (const [name,count] of items) {
+    const button=el("button","format-chip"+($("format-filter").value===name?" active":""));
+    button.type="button";button.setAttribute("aria-pressed",String($("format-filter").value===name));
+    button.append(el("span",null,FORMATS[name]||name),el("strong",null,fmt.format(count)));
+    button.addEventListener("click",()=>selectDiagnostic($("format-filter").value===name?"":name,null));
+    formats.append(button);
+  }
+  if (!items.length) formats.append(el("span","empty-diagnostic","No formats detected."));
+  const codeItems=diagnostics?.message_codes||[];
+  $("more-codes").hidden=codeItems.length<=6;
+  $("more-codes").textContent=state.allCodes?"Show fewer codes":"Show all "+fmt.format(codeItems.length)+" detected codes";
+  for (const item of (state.allCodes?codeItems:codeItems.slice(0,6))) {
+    const button=el("button","code-row"+(state.code===item.code?" active":""));button.type="button";
+    const desc=el("span","code-description");
+    desc.append(el("strong","code-id",item.code),el("span",null,item.subsystem||"Unclassified code family"));
+    button.append(desc,el("strong","code-count",fmt.format(item.count)),el("span","issue-arrow","›"));
+    button.addEventListener("click",()=>selectDiagnostic("",state.code===item.code?null:item.code));
+    codes.append(button);
+  }
+  if (!codeItems.length) codes.append(el("div","empty-state","No recognized middleware message codes."));
+}
 function renderFilters() {
-  renderSeverity();
+  renderSeverity();renderDiagnostics();
   const group=state.report?.issues.find(g=>g.id===state.group);
-  $("group-filter").hidden=!group;
-  $("group-label").textContent=group?"Issue group: "+group.example:"";
+  $("group-filter").hidden=!group&&!state.code;
+  $("group-label").textContent=group?"Issue group: "+group.example:state.code?"Message code: "+state.code:"";
 }
 function openDetail(entry) {
   $("detail-line").textContent="LINE "+entry.line;
-  $("detail-meta").replaceChildren(pill(entry.level),document.createTextNode("  "+timeLabel(entry.timestamp)+"  ·  "+(entry.source||"Unknown source")));
+  const meta=$("detail-meta");meta.replaceChildren(pill(entry.level),document.createTextNode("  "+timeLabel(entry.timestamp,entry.clock_time)+"  ·  "+(FORMATS[entry.format]||entry.format)));
+  const grid=el("dl","detail-grid");
+  for(const [label,value] of [["Logger / source",entry.source],["Thread",entry.thread],["Application",entry.application],["PID",entry.pid],["Message codes",entry.message_codes?.join(", ")],["Subsystem",entry.subsystem]]) {
+    if(value)grid.append(el("dt",null,label),el("dd",null,value));
+  }
+  meta.append(grid);
   $("detail-message").textContent=entry.message;
   $("detail-extra-section").hidden=!entry.detail;
   $("detail-extra").textContent=entry.detail;
@@ -202,11 +243,14 @@ function openDetail(entry) {
 }
 function renderEntries() {
   const level=$("level-filter").value;
+  const format=$("format-filter").value;
   const query=$("search").value.trim().toLowerCase();
   const entries=(state.report?.entries||[]).filter(e=>{
     if (level && e.level!==level) return false;
+    if (format && e.format!==format) return false;
+    if (state.code && !e.message_codes?.includes(state.code)) return false;
     if (state.group && e.group_id!==state.group) return false;
-    return !query || [e.message,e.source,e.detail,e.timestamp,e.level,e.line].some(v=>safe(v).toLowerCase().includes(query));
+    return !query || [e.message,e.source,e.detail,e.timestamp,e.level,e.line,e.thread,e.application,e.pid,e.message_codes,e.subsystem,e.clock_time,e.format].some(v=>safe(v).toLowerCase().includes(query));
   });
   state.page=Math.min(state.page,Math.max(0,Math.ceil(entries.length/state.size)-1));
   const a=state.page*state.size,b=Math.min(a+state.size,entries.length);
@@ -216,7 +260,9 @@ function renderEntries() {
     const levelCell=el("td");levelCell.append(pill(entry.level));
     const msg=el("td"), btn=el("button","entry-link",entry.message||"(empty message)");
     btn.type="button";btn.title="View entry details";btn.addEventListener("click",()=>openDetail(entry));msg.append(btn);
-    row.append(el("td",null,entry.line),el("td",null,timeLabel(entry.timestamp)),levelCell,el("td",null,entry.source||"—"),msg);
+    const source=el("td");const logger=el("span","entry-source",entry.source||"—");logger.title=entry.source||"Unknown source";source.append(logger);
+    if(entry.thread){const thread=el("span","entry-thread",entry.thread);thread.title=entry.thread;source.append(thread);}
+    row.append(el("td",null,entry.line),el("td",null,timeLabel(entry.timestamp,entry.clock_time)),levelCell,source,msg);
     root.append(row);
   }
   if (!entries.length) {
@@ -234,15 +280,16 @@ function csvCell(value) {
 }
 function exportReport(kind) {
   if(!state.report)return;
-  const cols=["line","timestamp","level","source","message","detail"];
-  const data=kind==="json"?JSON.stringify(state.report,null,2):[cols.map(csvCell).join(","),...state.report.entries.map(e=>cols.map(c=>csvCell(e[c])).join(","))].join("\r\n");
+  const cols=["line","timestamp","level","source","message","detail","format","application","pid","thread","clock_time","message_code","subsystem","message_codes"];
+  const data=kind==="json"?JSON.stringify(state.report,null,2):[cols.map(csvCell).join(","),...state.report.entries.map(e=>cols.map(c=>csvCell(c==="message_codes"?e[c]?.join(";"):e[c])).join(","))].join("\r\n");
   const blob=new Blob([data],{type:kind==="json"?"application/json":"text/csv;charset=utf-8"});
   const url=URL.createObjectURL(blob),link=el("a");
   link.href=url;link.download="logsift-report."+kind;document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 $("analyze").addEventListener("click",()=>analyzeText($("log-input").value,"Pasted logs"));
-$("demo").addEventListener("click",loadDemo);
+$("demo").addEventListener("click",()=>loadDemo());
+$("middleware-demo").addEventListener("click",()=>loadDemo("middleware.log"));
 $("clear").addEventListener("click",clearReport);
 $("file-input").addEventListener("change",e=>{const f=e.target.files[0];e.target.value="";openFile(f);});
 const dropzone=$("dropzone");
@@ -250,8 +297,10 @@ for(const event of ["dragenter","dragover"])dropzone.addEventListener(event,e=>{
 for(const event of ["dragleave","drop"])dropzone.addEventListener(event,e=>{e.preventDefault();dropzone.classList.remove("drag");});
 dropzone.addEventListener("drop",e=>openFile(e.dataTransfer.files[0]));
 $("search").addEventListener("input",()=>{state.page=0;renderEntries();});
-$("level-filter").addEventListener("change",()=>{state.page=0;state.group=null;renderFilters();renderIssues();renderEntries();});
-$("remove-group").addEventListener("click",()=>{state.group=null;state.page=0;renderFilters();renderIssues();renderEntries();});
+$("level-filter").addEventListener("change",()=>{state.page=0;state.group=null;state.code=null;renderFilters();renderIssues();renderEntries();});
+$("format-filter").addEventListener("change",()=>{state.page=0;state.group=null;state.code=null;renderFilters();renderIssues();renderEntries();});
+$("remove-group").addEventListener("click",()=>{state.group=null;state.code=null;state.page=0;renderFilters();renderIssues();renderEntries();});
+$("more-codes").addEventListener("click",()=>{state.allCodes=!state.allCodes;renderDiagnostics();});
 $("more-issues").addEventListener("click",()=>{state.allIssues=!state.allIssues;renderIssues();});
 $("prev").addEventListener("click",()=>{state.page--;renderEntries();});
 $("next").addEventListener("click",()=>{state.page++;renderEntries();});

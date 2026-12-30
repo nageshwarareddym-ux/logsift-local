@@ -26,8 +26,13 @@
         <div class="or"><span></span>or paste logs<span></span></div>
         <label for="log-input" class="sr-only">Paste log text</label>
         <textarea id="log-input" placeholder="2026-12-30T09:01:49Z ERROR [api] Request timed out…" rows="5" spellcheck="false"></textarea>
+        <label class="timezone-label" for="naive-offset">Timezone for logs without offset
+          <input id="naive-offset" type="text" value="UTC" placeholder="+05:30" maxlength="6" spellcheck="false" aria-describedby="timezone-help">
+          <span id="timezone-help">UTC or a fixed offset, e.g. +05:30</span>
+        </label>
         <button id="analyze" class="primary" type="button">Analyze logs <span aria-hidden="true">→</span></button>
-        <button id="demo" class="secondary-dark" type="button">Load demo logs</button>
+        <button id="demo" class="secondary-dark" type="button">Load general demo</button>
+        <button id="middleware-demo" class="secondary-dark" type="button">Load JBoss / Spring demo</button>
         <p id="input-status" class="input-status" role="status" aria-live="polite"></p>
       </section>
       <div class="privacy">
@@ -35,7 +40,7 @@
         <p>No API keys or external requests. Common credentials are masked by default.</p>
         <p class="privacy-note">Redaction is best effort. Review before sharing reports.</p>
       </div>
-      <div class="version">v0.1.0 <span>•</span> Open source</div>
+      <div class="version">v0.2.0 <span>•</span> Open source</div>
     </aside>
     <main>
       <header class="topbar">
@@ -75,8 +80,15 @@
             <div id="severity-list" class="severity-list"></div>
           </section>
         </div>
+        <section class="panel diagnostics-panel">
+          <header class="panel-header"><div><h2>Middleware diagnostics</h2><p>Detected formats and message-code families. Select an item to investigate events.</p></div></header>
+          <div id="detected-formats" class="detected-formats"></div>
+          <div class="diagnostic-heading"><h3>Message codes</h3><span>Events containing code</span></div>
+          <div id="diagnostic-codes" class="diagnostic-codes"></div>
+          <button type="button" id="more-codes" class="text-button" hidden></button>
+        </section>
         <section class="panel issues-panel">
-          <header class="panel-header"><div><h2>Recurring issues</h2><p>Similar warnings and errors grouped by message pattern.</p></div><span id="issue-count" class="subtle-badge">0 groups</span></header>
+          <header class="panel-header"><div><h2>Recurring issues</h2><p>Warnings and errors grouped by message code or normalized pattern.</p></div><span id="issue-count" class="subtle-badge">0 groups</span></header>
           <div id="issue-list" class="issue-list"></div>
           <button type="button" id="more-issues" class="text-button" hidden></button>
         </section>
@@ -84,19 +96,20 @@
           <header class="panel-header entries-head">
             <div><h2>Log entries</h2><p id="entry-count">Explore parsed and redacted events.</p></div>
             <div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search logs…" aria-label="Search log entries"></label>
+              <select id="format-filter" aria-label="Filter by log format"><option value="">All formats</option><option value="spring-boot">Spring Boot</option><option value="wildfly-jboss">WildFly / JBoss</option><option value="json">JSON</option><option value="http-access">HTTP access</option><option value="text">Plain text</option><option value="unknown">Unknown</option></select>
               <select id="level-filter" aria-label="Filter by severity"><option value="">All severities</option><option>FATAL</option><option>ERROR</option><option>WARN</option><option>INFO</option><option>DEBUG</option><option>TRACE</option><option>UNKNOWN</option></select>
             </div>
           </header>
           <div id="group-filter" class="group-filter" hidden><span id="group-label"></span><button type="button" id="remove-group">Remove ×</button></div>
           <div class="table-scroll">
             <table>
-              <thead><tr><th scope="col">Line</th><th scope="col">Timestamp (UTC)</th><th scope="col">Level</th><th scope="col">Source</th><th scope="col">Message</th></tr></thead>
+              <thead><tr><th scope="col">Line</th><th scope="col">Time (UTC if dated)</th><th scope="col">Level</th><th scope="col">Source</th><th scope="col">Message</th></tr></thead>
               <tbody id="entries"></tbody>
             </table>
           </div>
           <footer class="pagination"><span id="page-summary">No entries</span><div><button id="prev" type="button" disabled>← Previous</button><button id="next" type="button" disabled>Next →</button></div></footer>
         </section>
-        <footer class="footnote">Timestamps without a time zone are treated as UTC. Issue grouping and redaction are heuristic; verify findings against your original logs.</footer>
+        <footer class="footnote">Dates with no offset use the selected timezone. Time-only entries have no inferred date and are excluded from the timeline. Message-code families, grouping and redaction are heuristic.</footer>
       </div>
     </main>
   </div>

@@ -10,3 +10,6 @@ dist/
 !logsift/static/sample.log
 logsift-report.*
 .DS_Store
+!examples/spring-boot.log
+!examples/wildfly-server.log
+!logsift/static/middleware.log

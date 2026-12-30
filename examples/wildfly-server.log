@@ -1,0 +1,12 @@
+2026-12-30 05:30:00,001 INFO  [org.jboss.as.server] (Controller Boot Thread) WFLYSRV0025: Synthetic server started
+2026-12-30 05:30:21,124 WARN  [org.jboss.jca.core.connectionmanager] (default task-3) IJ000453: Synthetic datasource alpha connection unavailable
+2026-12-30 05:31:12,945 ERROR [org.jboss.as.controller.management-operation] (Controller Boot Thread) WFLYCTL0013: Synthetic deployment operation failed for demo-a.war
+    {"WFLYCTL0080: Failed services" => {"demo-a" => "Synthetic failure"}}
+    Caused by: java.lang.IllegalStateException: Demo dependency unavailable
+        at com.example.middleware.DemoDeployment.start(DemoDeployment.java:18)
+2026-12-30 05:31:28,401 ERROR [org.jboss.as.controller.management-operation] (management-handler-thread - 1) WFLYCTL0013: Synthetic deployment operation failed for demo-b.war
+2026-12-30 05:32:11,338 WARN  [org.jboss.jca.core.connectionmanager] (default task-4) IJ000453: Synthetic datasource beta connection unavailable
+2026-12-30 05:33:20,031 ERROR [org.jboss.as.server] (ServerService Thread Pool -- 2) WFLYSRV0153: Synthetic deployment processing failed
+2026-12-30 05:34:00,023 INFO  [org.jboss.as.server] (Controller Boot Thread) Synthetic server recovery completed
+05:35:10,125 WARN [org.jboss.jca.core.connectionmanager] (default task-5) IJ000453: Synthetic console event without date
+{"timestamp":"2026-12-30T05:36:00.100Z","level":"ERROR","loggerName":"org.jboss.as.controller","threadName":"Controller Boot Thread","processId":4410,"message":"JBAS014134: Synthetic legacy-format error"}

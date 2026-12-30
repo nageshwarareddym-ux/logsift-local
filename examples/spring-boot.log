@@ -1,0 +1,11 @@
+2026-12-30T11:00:00.100+05:30  INFO 4120 --- [orders-demo] [main] com.example.orders.Application : Synthetic boot sequence started
+2026-12-30T11:00:01.010+05:30  INFO 4120 --- [orders-demo] [main] com.zaxxer.hikari.HikariDataSource : Example connection pool initialized
+2026-12-30T11:00:45.020+05:30  WARN 4120 --- [orders-demo] [http-nio-8080-exec-2] com.example.orders.OrderService : Synthetic order 291 exceeded latency threshold 1500 ms
+2026-12-30T11:01:15.030+05:30 ERROR 4120 --- [orders-demo] [http-nio-8080-exec-3] com.example.orders.OrderService : Synthetic order 292 failed
+java.lang.IllegalStateException: Demo service unavailable
+    at com.example.orders.OrderService.submit(OrderService.java:42)
+Caused by: java.net.SocketTimeoutException: Demo request timed out
+    at com.example.orders.MockClient.send(MockClient.java:18)
+    ... 3 common frames omitted
+2026-12-30 05:32:00.000 ERROR 4120 --- [http-nio-8080-exec-4] com.example.orders.OrderService : Synthetic order 293 failed
+2026-12-30T11:03:00.010+05:30  INFO 4120 --- [orders-demo] [main] com.example.orders.Application : Synthetic application recovered

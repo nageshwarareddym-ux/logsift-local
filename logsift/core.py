@@ -13,12 +13,20 @@ MAX_LINES = 100_000
 MAX_LINE_LENGTH = 32_768
 LEVELS = ("FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE", "UNKNOWN")
 ISSUE_LEVELS = {"FATAL", "ERROR", "WARN"}
-ALIASES = {"WARNING": "WARN", "CRITICAL": "FATAL", "PANIC": "FATAL", "ERR": "ERROR"}
-LEVEL_RE = re.compile(r"^\s*\[?(FATAL|CRITICAL|PANIC|ERROR|ERR|WARNING|WARN|INFO|DEBUG|TRACE)\]?\b\s*[:|\-]?\s*", re.I)
+ALIASES = {"WARNING": "WARN", "CRITICAL": "FATAL", "PANIC": "FATAL", "ERR": "ERROR", "SEVERE": "ERROR", "CONFIG": "INFO", "FINE": "DEBUG", "FINER": "TRACE", "FINEST": "TRACE"}
+LEVEL_RE = re.compile(r"^\s*\[?(FATAL|CRITICAL|PANIC|ERROR|ERR|SEVERE|WARNING|WARN|INFO|CONFIG|DEBUG|FINEST|FINER|FINE|TRACE)\]?\b\s*[:|\-]?\s*", re.I)
 TIMESTAMP_RE = re.compile(r"^\s*\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?)\]?\s*")
+TIME_ONLY_RE = re.compile(r"^\s*((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d{1,9})?)\s+")
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+SPRING_RE = re.compile(r"^(?P<pid>\d+)\s+---\s+(?P<context>(?:\[[^\]\r\n]{0,200}\]\s*){1,3})(?P<logger>[\w.$/-]+)\s*:\s*(?P<message>.*)$")
+WILDFLY_RE = re.compile(r"^\[(?P<logger>[^\]\r\n]{1,200})\]\s+\((?P<thread>[^)\r\n]{1,200})\)\s*(?P<message>.*)$")
+CODE_RE = re.compile(r"\b(?:WFLY[A-Z]{2,12}|JBAS|JBOSS[A-Z]{0,8}|IJ|MSC|UT|ARJUNA|ELY|ISPN|AMQ|HHH)\d{4,7}\b")
+OFFSET_RE = re.compile(r"^([+-])(\d{2}):(\d{2})$")
 SOURCE_RE = re.compile(r"^\[([^\]\r\n]{1,100})\]\s*")
 HTTP_RE = re.compile(r'^\S+ \S+ \S+ \[([^\]]+)\] "(\S+ [^"]+)" (\d{3}) (\S+)(?:\s.*)?$')
-STACK_RE = re.compile(r"^(?:\s+at\s|\s+File\s|\s+\^+\s*$|\s+\.\.\. \d+ more|\s+\w.*|Caused by:|Suppressed:|Traceback \(most recent call last\):|[\w.]+(?:Error|Exception):)")
+STACK_RE = re.compile(r"^(?:\s+at\s|\s+File\s|\s+\^+\s*$|\s+\.\.\. \d+ (?:more|common frames omitted)|\s*(?:Caused by:|Suppressed:|Exception in thread|Traceback \(most recent call last\):)|\s*(?:[\w$]+\.)*[\w$]*(?:Exception|Error|Throwable)(?::|\s*$))")
+INDENTED_RE = re.compile(r"^\s+\S")
+SPRING_FAILURE_RE = re.compile(r"^\s*(?:\*{5,}|APPLICATION FAILED TO START|Description:|Action:)\s*$")
 UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 HEX_RE = re.compile(r"\b(?:0x[0-9a-f]+|[0-9a-f]{16,})\b", re.I)
 NUMBER_RE = re.compile(r"(?<![\w])\d+(?:\.\d+)?(?![\w])")
@@ -59,7 +67,22 @@ def normalize_level(level) -> str:
     return key if key in LEVELS else "UNKNOWN"
 
 
-def parse_time(value):
+def timezone_from_offset(value: str):
+    """Return a fixed-offset timezone for otherwise naive log timestamps."""
+    if value.strip().upper() in {"UTC", "Z", "+00:00", "-00:00"}:
+        return timezone.utc
+    match = OFFSET_RE.fullmatch(value.strip())
+    if not match:
+        raise ValueError("Timezone must be UTC or an offset such as +05:30.")
+    sign, hour, minute = match.groups()
+    hours, minutes = int(hour), int(minute)
+    if hours > 14 or minutes > 59 or (hours == 14 and minutes):
+        raise ValueError("Timezone offset must be within ±14:00.")
+    delta = timedelta(hours=hours, minutes=minutes)
+    return timezone(delta if sign == "+" else -delta)
+
+
+def parse_time(value, naive_tz=timezone.utc):
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -69,25 +92,27 @@ def parse_time(value):
         else:
             dt = datetime.fromisoformat(str(value).replace(",", ".").replace("Z", "+00:00"))
         if not dt.tzinfo:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=naive_tz)
         return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     except (ValueError, OverflowError, OSError, TypeError):
         return None
 
 
-def _entry(line_no, timestamp, level, source, message, detail=""):
+def _entry(line_no, timestamp, level, source, message, detail="", *, format="text", thread="", application="", pid="", clock_time=""):
     return {
         "line": line_no, "timestamp": timestamp, "level": level,
         "source": str(source or ""), "message": str(message), "detail": str(detail or ""),
+        "format": format, "thread": str(thread or ""), "application": str(application or ""),
+        "pid": str(pid or ""), "clock_time": str(clock_time or ""),
     }
 
 
 def _string(value):
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return "" if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def parse_line(line: str, line_no: int, should_redact=True):
-    raw = line.strip()
+def parse_line(line: str, line_no: int, should_redact=True, naive_tz=timezone.utc):
+    raw = ANSI_RE.sub("", line).strip()
     if raw.startswith("{"):
         try:
             obj = json.loads(raw)
@@ -96,10 +121,13 @@ def parse_line(line: str, line_no: int, should_redact=True):
                     obj = redact_obj(obj)
                 ts = next((obj[k] for k in ("timestamp", "time", "@timestamp", "ts") if k in obj), None)
                 level = next((obj[k] for k in ("level", "severity", "loglevel", "levelname") if k in obj), None)
-                source = next((obj[k] for k in ("service", "logger", "source", "component", "name") if k in obj), "")
+                source = next((obj[k] for k in ("loggerName", "logger", "source", "service", "component", "name") if k in obj), "")
+                thread = next((obj[k] for k in ("threadName", "thread", "thread_name") if k in obj), "")
+                application = next((obj[k] for k in ("application", "app") if k in obj), obj.get("service", "") if obj.get("service") != source else "")
+                pid = next((obj[k] for k in ("processId", "pid", "process_id") if k in obj), "")
                 msg = next((obj[k] for k in ("message", "msg", "event") if k in obj), None)
-                extras = {k: v for k, v in obj.items() if k not in {"timestamp", "time", "@timestamp", "ts", "level", "severity", "loglevel", "levelname", "service", "logger", "source", "component", "name", "message", "msg", "event"}}
-                return _entry(line_no, parse_time(ts), normalize_level(level), _string(source), _string(msg) if msg is not None else _string(obj), _string(extras) if extras else "")
+                extras = {k: v for k, v in obj.items() if k not in {"timestamp", "time", "@timestamp", "ts", "level", "severity", "loglevel", "levelname", "service", "loggerName", "logger", "source", "component", "name", "message", "msg", "event", "threadName", "thread", "thread_name", "application", "app", "processId", "pid", "process_id"}}
+                return _entry(line_no, parse_time(ts, naive_tz), normalize_level(level), _string(source), _string(msg) if msg is not None else _string(obj), _string(extras) if extras else "", format="json", thread=_string(thread), application=_string(application), pid=_string(pid))
         except (json.JSONDecodeError, RecursionError):
             pass
 
@@ -115,19 +143,44 @@ def parse_line(line: str, line_no: int, should_redact=True):
         level = "ERROR" if code >= 500 else "WARN" if code >= 400 else "INFO"
         # Preserve status as part of the source so different statuses are not grouped together.
         message = f"HTTP {status} {request}"
-        return _entry(line_no, timestamp, level, f"http:{status}", redact(message) if should_redact else message, f"bytes={size}")
+        return _entry(line_no, timestamp, level, f"http:{status}", redact(message) if should_redact else message, f"bytes={size}", format="http-access")
 
     timestamp = None
+    clock_time = ""
     match = TIMESTAMP_RE.match(raw)
     if match:
-        timestamp = parse_time(match.group(1))
+        timestamp = parse_time(match.group(1), naive_tz)
         raw = raw[match.end():]
+    else:
+        match = TIME_ONLY_RE.match(raw)
+        if match and LEVEL_RE.match(raw[match.end():]):
+            clock_time = match.group(1).replace(",", ".")
+            raw = raw[match.end():]
     level = "UNKNOWN"
     match = LEVEL_RE.match(raw)
     if match:
         level = normalize_level(match.group(1))
         raw = raw[match.end():]
         raw = raw.lstrip("] :|-")
+    # Spring Boot: PID --- [application] [thread] logger : message.
+    # Older default layouts omit the application bracket.
+    spring = SPRING_RE.match(raw) if level != "UNKNOWN" else None
+    if spring:
+        brackets = re.findall(r"\[([^\]]*)\]", spring["context"])
+        thread = brackets[-1].strip()
+        application = brackets[0].strip() if len(brackets) > 1 else ""
+        fields = [spring["logger"], spring["message"], thread, application]
+        if should_redact:
+            fields = [redact(value) for value in fields]
+        logger, message, thread, application = fields
+        return _entry(line_no, timestamp, level, logger, message, format="spring-boot", thread=thread, application=application, pid=spring["pid"], clock_time=clock_time)
+    # Widely used WildFly/JBoss EAP server and console pattern.
+    wildfly = WILDFLY_RE.match(raw) if level != "UNKNOWN" and (timestamp or clock_time) else None
+    if wildfly:
+        fields = [wildfly["logger"], wildfly["message"], wildfly["thread"]]
+        if should_redact:
+            fields = [redact(value) for value in fields]
+        return _entry(line_no, timestamp, level, fields[0], fields[1], format="wildfly-jboss", thread=fields[2], clock_time=clock_time)
     source = ""
     match = SOURCE_RE.match(raw)
     if match:
@@ -135,7 +188,77 @@ def parse_line(line: str, line_no: int, should_redact=True):
         raw = raw[match.end():]
     if should_redact:
         raw, source = redact(raw), redact(source)
-    return _entry(line_no, timestamp, level, source, raw)
+    return _entry(line_no, timestamp, level, source, raw, format="unknown" if level == "UNKNOWN" and not timestamp else "text", clock_time=clock_time)
+
+
+CODE_FAMILIES = (
+    ("WFLYCTL", "Controller / management"), ("WFLYSRV", "Server / deployment"),
+    ("WFLYDS", "Datasources / JDBC"), ("WFLYJCA", "Datasources / JDBC"),
+    ("IJ", "Datasources / JDBC"), ("WFLYUT", "Web / Undertow"), ("UT", "Web / Undertow"),
+    ("WFLYEJB", "EJB"), ("WFLYTX", "Transactions"), ("ARJUNA", "Transactions"),
+    ("WFLYELY", "Security / Elytron"), ("ELY", "Security / Elytron"),
+    ("WFLYSEC", "Security"), ("WFLYMSG", "Messaging"), ("AMQ", "Messaging"),
+    ("WFLYCL", "Clustering / cache"), ("ISPN", "Clustering / cache"),
+    ("MSC", "Service container"), ("HHH", "Hibernate ORM"), ("JBAS", "JBoss legacy"),
+)
+
+LOGGER_FAMILIES = (
+    ("org.jboss.as.controller", "Controller / management"),
+    ("org.jboss.as.server", "Server / deployment"),
+    ("org.jboss.as.connector", "Datasources / JDBC"),
+    ("org.jboss.jca", "Datasources / JDBC"),
+    ("org.jboss.as.ejb", "EJB"),
+    ("org.wildfly.extension.undertow", "Web / Undertow"),
+    ("io.undertow", "Web / Undertow"),
+    ("org.wildfly.security", "Security / Elytron"),
+    ("org.jboss.msc", "Service container"),
+    ("com.arjuna", "Transactions"),
+    ("org.apache.activemq", "Messaging"),
+    ("org.infinispan", "Clustering / cache"),
+    ("org.hibernate", "Hibernate ORM"),
+    ("com.zaxxer.hikari", "Datasources / JDBC"),
+    ("o.s.b", "Spring Boot"), ("org.springframework.boot", "Spring Boot"),
+)
+
+
+def message_codes(text):
+    return list(dict.fromkeys(CODE_RE.findall(text)))[:50]
+
+
+def classify_subsystem(code, logger):
+    for prefix, label in CODE_FAMILIES:
+        if code.startswith(prefix):
+            return label
+    for prefix, label in LOGGER_FAMILIES:
+        if logger.startswith(prefix):
+            return label
+    return ""
+
+
+def starts_event(line):
+    raw = ANSI_RE.sub("", line).lstrip()
+    if TIMESTAMP_RE.match(raw) or LEVEL_RE.match(raw) or HTTP_RE.match(raw):
+        return True
+    match = TIME_ONLY_RE.match(raw)
+    if match and LEVEL_RE.match(raw[match.end():]):
+        return True
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+            return isinstance(obj, dict) and bool({"timestamp", "time", "@timestamp", "ts", "level", "severity", "message", "msg"} & obj.keys())
+        except (json.JSONDecodeError, RecursionError):
+            pass
+    return False
+
+
+def _finalize(entry, parts):
+    if parts:
+        entry["detail"] = "\n".join(filter(None, [entry["detail"], *parts]))
+    codes = message_codes(entry["message"] + "\n" + entry["detail"])
+    entry["message_codes"] = codes
+    entry["message_code"] = codes[0] if codes else ""
+    entry["subsystem"] = classify_subsystem(entry["message_code"], entry["source"])
+    return entry
 
 
 def fingerprint(message: str) -> str:
@@ -170,32 +293,50 @@ def _timeline(entries):
     return {"bucket_seconds": step, "buckets": result}
 
 
-def analyze(text: str, *, should_redact=True):
+def analyze(text: str, *, should_redact=True, naive_offset="UTC"):
     """Analyze up to 10 MiB / 100,000 input lines; return JSON-serializable output."""
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise ValueError("Input exceeds the 10 MiB limit.")
+    naive_tz = timezone_from_offset(naive_offset)
     lines = text.splitlines()
     if len(lines) > MAX_LINES:
         raise ValueError("Input exceeds the 100,000 line limit.")
     if any(len(line) > MAX_LINE_LENGTH for line in lines):
         raise ValueError("An input line exceeds the 32,768 character limit.")
     entries = []
+    current, parts = None, []
+    spring_failure = False
     for no, line in enumerate(lines, start=1):
-        if not line.strip():
+        clean = ANSI_RE.sub("", line)
+        if not clean.strip():
             continue
-        if entries and STACK_RE.match(line) and entries[-1]["level"] in ISSUE_LEVELS and not TIMESTAMP_RE.match(line) and not LEVEL_RE.match(line):
-            continuation = redact(line) if should_redact else line
-            entries[-1]["detail"] += ("\n" if entries[-1]["detail"] else "") + continuation
-        else:
-            entries.append(parse_line(line, no, should_redact))
+        if current is not None and not starts_event(clean):
+            is_issue = current["level"] in ISSUE_LEVELS
+            middleware = current["format"] in {"spring-boot", "wildfly-jboss"}
+            if is_issue and current["format"] == "spring-boot" and SPRING_FAILURE_RE.match(clean):
+                spring_failure = True
+            if (is_issue and (INDENTED_RE.match(clean) or spring_failure or
+                             (middleware and clean.strip() in {"}", "},", "]", "],"}))) or ((is_issue or middleware) and STACK_RE.match(clean)):
+                parts.append(redact(clean) if should_redact else clean)
+                continue
+        if current is not None:
+            entries.append(_finalize(current, parts))
+        current = parse_line(clean, no, should_redact, naive_tz)
+        parts = []
+        spring_failure = False
+    if current is not None:
+        entries.append(_finalize(current, parts))
     counts = Counter(e["level"] for e in entries)
     groups = {}
     for e in entries:
         if e["level"] not in ISSUE_LEVELS:
             continue
-        key = (e["level"], e["source"], fingerprint(e["message"]))
+        # Preserve the source, application and severity. A stable middleware message
+        # identifier is usually a better grouping key than a dynamic payload.
+        pattern = e["message_code"] or fingerprint(e["message"])
+        key = (e["level"], e["source"], e["application"], pattern)
         if key not in groups:
-            groups[key] = {"id": f"issue-{len(groups)+1}", "level": e["level"], "source": e["source"], "pattern": key[2], "example": e["message"], "count": 0, "lines": [], "first_seen": None, "last_seen": None}
+            groups[key] = {"id": f"issue-{len(groups)+1}", "level": e["level"], "source": e["source"], "pattern": pattern, "application": e["application"], "message_code": e["message_code"], "subsystem": e["subsystem"], "example": e["message"], "count": 0, "lines": [], "first_seen": None, "last_seen": None}
         group = groups[key]
         e["group_id"] = group["id"]
         group["count"] += 1
@@ -207,7 +348,14 @@ def analyze(text: str, *, should_redact=True):
     issues = sorted(groups.values(), key=lambda g: (-g["count"], LEVELS.index(g["level"]), g["pattern"]))
     stamps = [e["timestamp"] for e in entries if e["timestamp"]]
     return {
-        "schema_version": 1, "redacted": should_redact,
+        "schema_version": 2, "redacted": should_redact,
+        "diagnostics": {
+            "formats": dict(Counter(e["format"] for e in entries)),
+            "message_codes": [{"code": code, "count": n, "subsystem": classify_subsystem(code, "")}
+                              for code, n in Counter(code for e in entries for code in e["message_codes"]).most_common(100)],
+            "subsystems": dict(Counter(e["subsystem"] for e in entries if e["subsystem"])),
+            "clock_only_entries": sum(bool(e["clock_time"]) for e in entries),
+        },
         "summary": {
             "input_lines": len(lines), "entries": len(entries),
             "counts": {level: counts[level] for level in LEVELS},
@@ -215,6 +363,7 @@ def analyze(text: str, *, should_redact=True):
             "first_seen": min(stamps) if stamps else None,
             "last_seen": max(stamps) if stamps else None,
             "timestamped_entries": len(stamps),
+            "naive_timezone": "UTC" if naive_tz == timezone.utc else naive_offset.strip(),
         },
         "timeline": _timeline(entries), "issues": issues, "entries": entries,
     }
@@ -226,9 +375,9 @@ def csv_report(entries):
         s = "" if value is None else str(value)
         return "'" + s if s.lstrip().startswith(("=", "+", "-", "@")) or s.startswith(("\t", "\r", "\n")) else s
     stream = io.StringIO()
-    fields = ("line", "timestamp", "level", "source", "message", "detail")
+    fields = ("line", "timestamp", "level", "source", "message", "detail", "format", "application", "pid", "thread", "clock_time", "message_code", "subsystem", "message_codes")
     writer = csv.writer(stream)
     writer.writerow(fields)
     for entry in entries:
-        writer.writerow([cell(entry.get(k)) for k in fields])
+        writer.writerow([cell(";".join(entry.get(k, [])) if k == "message_codes" else entry.get(k)) for k in fields])
     return stream.getvalue()

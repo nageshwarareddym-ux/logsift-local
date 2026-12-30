@@ -59,6 +59,32 @@ def main():
                 page.locator("#demo").click()
                 page.wait_for_function("document.getElementById('metric-total').textContent === '30'")
 
+                page.locator("#middleware-demo").click()
+                page.wait_for_function("document.getElementById('metric-total').textContent === '15'")
+                assert "WildFly / JBoss" in page.locator("#detected-formats").inner_text()
+                page.locator(".code-row").filter(has_text="IJ000453").click()
+                assert page.locator("#entry-count").inner_text() == "3 of 15 entries"
+                page.locator(".entry-link").first.click()
+                assert "default task-3" in page.locator("#detail-meta").inner_text()
+                assert "IJ000453" in page.locator("#detail-meta").inner_text()
+                page.locator("#detail-close").click()
+                page.locator("#remove-group").click()
+                page.locator("#format-filter").select_option("spring-boot")
+                assert page.locator("#entry-count").inner_text() == "6 of 15 entries"
+                page.locator("#format-filter").select_option("")
+                page.locator("#search").fill("default task-5")
+                assert page.locator("#entry-count").inner_text() == "1 of 15 entries"
+                assert "date unknown" in page.locator("#entries").inner_text()
+                page.locator("#search").fill("")
+                page.locator("#naive-offset").fill("+05:30")
+                page.locator("#log-input").fill("2026-12-30 11:00:00,123 INFO [org.jboss.as.server] (main) demo")
+                page.locator("#analyze").click()
+                page.wait_for_function("document.getElementById('metric-total').textContent === '1'")
+                assert "2026-12-30 05:30:00.123" in page.locator("#entries").inner_text()
+                page.locator("#naive-offset").fill("UTC")
+                page.locator("#middleware-demo").click()
+                page.wait_for_function("document.getElementById('metric-total').textContent === '15'")
+
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.wait_for_timeout(300)
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
