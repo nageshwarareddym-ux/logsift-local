@@ -8,6 +8,8 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
+from .deployment import analyze_deployments
+
 MAX_BYTES = 10 * 1024 * 1024
 MAX_LINES = 100_000
 MAX_LINE_LENGTH = 32_768
@@ -326,6 +328,7 @@ def analyze(text: str, *, should_redact=True, naive_offset="UTC"):
         spring_failure = False
     if current is not None:
         entries.append(_finalize(current, parts))
+    deployments = analyze_deployments(entries)
     counts = Counter(e["level"] for e in entries)
     groups = {}
     for e in entries:
@@ -334,9 +337,9 @@ def analyze(text: str, *, should_redact=True, naive_offset="UTC"):
         # Preserve the source, application and severity. A stable middleware message
         # identifier is usually a better grouping key than a dynamic payload.
         pattern = e["message_code"] or fingerprint(e["message"])
-        key = (e["level"], e["source"], e["application"], pattern)
+        key = (e["level"], e["source"], e["application"], e.get("deployment_name", ""), pattern)
         if key not in groups:
-            groups[key] = {"id": f"issue-{len(groups)+1}", "level": e["level"], "source": e["source"], "pattern": pattern, "application": e["application"], "message_code": e["message_code"], "subsystem": e["subsystem"], "example": e["message"], "count": 0, "lines": [], "first_seen": None, "last_seen": None}
+            groups[key] = {"id": f"issue-{len(groups)+1}", "level": e["level"], "source": e["source"], "pattern": pattern, "application": e["application"], "deployment_name": e.get("deployment_name", ""), "message_code": e["message_code"], "subsystem": e["subsystem"], "example": e["message"], "count": 0, "lines": [], "first_seen": None, "last_seen": None}
         group = groups[key]
         e["group_id"] = group["id"]
         group["count"] += 1
@@ -348,7 +351,8 @@ def analyze(text: str, *, should_redact=True, naive_offset="UTC"):
     issues = sorted(groups.values(), key=lambda g: (-g["count"], LEVELS.index(g["level"]), g["pattern"]))
     stamps = [e["timestamp"] for e in entries if e["timestamp"]]
     return {
-        "schema_version": 2, "redacted": should_redact,
+        "schema_version": 3, "redacted": should_redact,
+        "deployments": deployments,
         "diagnostics": {
             "formats": dict(Counter(e["format"] for e in entries)),
             "message_codes": [{"code": code, "count": n, "subsystem": classify_subsystem(code, "")}
@@ -375,9 +379,9 @@ def csv_report(entries):
         s = "" if value is None else str(value)
         return "'" + s if s.lstrip().startswith(("=", "+", "-", "@")) or s.startswith(("\t", "\r", "\n")) else s
     stream = io.StringIO()
-    fields = ("line", "timestamp", "level", "source", "message", "detail", "format", "application", "pid", "thread", "clock_time", "message_code", "subsystem", "message_codes")
+    fields = ("line", "timestamp", "level", "source", "message", "detail", "format", "application", "pid", "thread", "clock_time", "message_code", "subsystem", "message_codes", "deployment_name", "deployment_id", "deployment_attempt_id", "deployment_event", "deployment_phase", "deployment_subdeployments", "deployment_exceptions", "deployment_signals", "deployment_unassigned_reason")
     writer = csv.writer(stream)
     writer.writerow(fields)
     for entry in entries:
-        writer.writerow([cell(";".join(entry.get(k, [])) if k == "message_codes" else entry.get(k)) for k in fields])
+        writer.writerow([cell(";".join(entry.get(k, [])) if k in {"message_codes", "deployment_subdeployments", "deployment_exceptions", "deployment_signals"} else entry.get(k)) for k in fields])
     return stream.getvalue()

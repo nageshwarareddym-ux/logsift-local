@@ -33,6 +33,7 @@
         <button id="analyze" class="primary" type="button">Analyze logs <span aria-hidden="true">→</span></button>
         <button id="demo" class="secondary-dark" type="button">Load general demo</button>
         <button id="middleware-demo" class="secondary-dark" type="button">Load JBoss / Spring demo</button>
+        <button id="deployment-demo" class="secondary-dark" type="button">Load deployment demo</button>
         <p id="input-status" class="input-status" role="status" aria-live="polite"></p>
       </section>
       <div class="privacy">
@@ -40,7 +41,7 @@
         <p>No API keys or external requests. Common credentials are masked by default.</p>
         <p class="privacy-note">Redaction is best effort. Review before sharing reports.</p>
       </div>
-      <div class="version">v0.2.0 <span>•</span> Open source</div>
+      <div class="version">v0.3.0 <span>•</span> Open source</div>
     </aside>
     <main>
       <header class="topbar">
@@ -80,6 +81,29 @@
             <div id="severity-list" class="severity-list"></div>
           </section>
         </div>
+        <section class="panel deployment-panel" aria-labelledby="deployment-heading">
+          <header class="panel-header"><div><h2 id="deployment-heading">Deployment triage</h2><p>Observed deployment attempts and failure evidence from this log extract, not live server status.</p></div><button id="unassigned-filter" type="button" class="button-light" hidden></button></header>
+          <div id="deployment-summary" class="deployment-summary" hidden></div>
+          <div id="deployment-empty" class="empty-state">No recognized deployment events in these logs. Try the deployment demo.</div>
+          <div id="deployment-grid" class="deployment-grid" hidden>
+            <div class="deployment-artifacts">
+              <div class="deployment-subheading"><h3>Artifacts</h3><span id="artifact-count"></span></div>
+              <div id="deployment-artifacts-list"></div>
+              <div class="deployment-pagination"><button type="button" id="artifact-prev">←</button><span id="artifact-page-label"></span><button type="button" id="artifact-next">→</button></div>
+            </div>
+            <div id="deployment-detail" class="deployment-detail">
+              <div class="artifact-header"><div><h3 id="artifact-name"></h3><p id="artifact-context"></p></div><button type="button" id="artifact-events" class="button-light">View artifact events</button></div>
+              <div class="deployment-subheading"><h4>Observed attempts</h4><span id="attempt-count"></span></div>
+              <div id="deployment-attempt-list"></div>
+              <div id="attempt-pagination" class="deployment-pagination"><button type="button" id="attempt-prev">←</button><span id="attempt-page-label"></span><button type="button" id="attempt-next">→</button></div>
+              <div id="attempt-evidence" class="attempt-evidence" hidden>
+                <div class="attempt-header"><h4 id="attempt-heading"></h4><button type="button" id="attempt-events" class="button-light">View attempt events</button></div>
+                <dl id="attempt-facts" class="attempt-facts"></dl>
+                <div id="attempt-signals"></div>
+              </div>
+            </div>
+          </div>
+        </section>
         <section class="panel diagnostics-panel">
           <header class="panel-header"><div><h2>Middleware diagnostics</h2><p>Detected formats and message-code families. Select an item to investigate events.</p></div></header>
           <div id="detected-formats" class="detected-formats"></div>

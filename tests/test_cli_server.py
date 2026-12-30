@@ -61,6 +61,14 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(b"password=demo",body)
         self.assertEqual(json.loads(body)["summary"]["counts"]["ERROR"],1)
 
+    def test_deployment_demo(self):
+        status, _, body = self.request("GET", "/deployment-incidents.log")
+        self.assertEqual(status, 200)
+        self.assertIn(b"WFLYSRV0027", body)
+        status, _, result = self.request("POST", "/api/analyze", body, {"Content-Type": "text/plain"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(result)["deployments"]["summary"]["failed_attempts"], 2)
+
     def test_middleware_sample_and_timezone(self):
         status, _, body = self.request("GET", "/middleware.log")
         self.assertEqual(status, 200)

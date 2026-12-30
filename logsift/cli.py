@@ -13,7 +13,7 @@ from . import __version__
 from .core import MAX_BYTES, analyze, csv_report
 
 STATIC = Path(__file__).resolve().parent / "static"
-MIME_TYPES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/sample.log": ("sample.log", "text/plain"), "/middleware.log": ("middleware.log", "text/plain")}
+MIME_TYPES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/sample.log": ("sample.log", "text/plain"), "/middleware.log": ("middleware.log", "text/plain"), "/deployment-incidents.log": ("deployment-incidents.log", "text/plain")}
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -133,6 +133,25 @@ def format_summary(report):
             lines.append(f"  {code['count']:>5} × {code['code']} | {code['subsystem'] or 'Unclassified'}")
     if report["diagnostics"]["clock_only_entries"]:
         lines.append("Note: time-only console events have no date and are excluded from the timeline.")
+    deployment = report["deployments"]
+    summary = deployment["summary"]
+    if summary["events"]:
+        lines += ["", "Deployment triage (observed log events, not live server status):",
+                  f"  {summary['artifacts']} artifacts | {summary['attempts']} attempts | {summary['failed_attempts']} failed/rolled back | {summary['unassigned_events']} unassigned events"]
+        for artifact in deployment["artifacts"][:10]:
+            lines.append(f"  {_terminal_safe(artifact['name'])}: latest attempt {artifact['latest_outcome']}; last event {artifact['last_event']}; {artifact['failed_attempts']} failed attempt(s)")
+            if artifact["recovery_observed"]:
+                lines.append("    Later deployment success observed after failure (verify application health separately).")
+            failed = next((a for a in reversed(artifact["attempts"]) if a["outcome"] in {"failed", "rolled-back"}), None)
+            if failed:
+                phases = ", ".join(failed["phases"]) or "not captured"
+                codes = ", ".join(failed["message_codes"][:8]) or "not captured"
+                lines.append(f"    Last failed attempt: lines {failed['first_line']}–{failed['last_line']} | phase(s): {phases} | codes: {codes}")
+                for clue in failed["signals"][:5]:
+                    lines.append(f"    Clue: {clue['label']} ({_terminal_safe(clue['match'])}, event line {clue['line']})")
+                    lines.append("      Check: " + clue["check"])
+        if summary["unassigned_events"]:
+            lines.append("  Unassigned deployment evidence retained in JSON/entry details; no artifact guessed.")
     return "\n".join(lines) + "\n"
 
 

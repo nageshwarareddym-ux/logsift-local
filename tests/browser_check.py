@@ -85,6 +85,33 @@ def main():
                 page.locator("#middleware-demo").click()
                 page.wait_for_function("document.getElementById('metric-total').textContent === '15'")
 
+                page.locator("#deployment-demo").click()
+                page.wait_for_function("document.getElementById('metric-total').textContent === '16'")
+                assert page.locator(".artifact-row").count() == 4
+                assert page.locator("#artifact-name").inner_text() == "billing-v2.war"
+                assert "Class or module loading" in page.locator("#attempt-signals").inner_text()
+                assert "POST_MODULE" in page.locator("#attempt-facts").inner_text()
+                assert "Rolled back" in page.locator("#attempt-facts").inner_text()
+                page.locator("#attempt-events").click()
+                assert page.locator("#entry-count").inner_text() == "4 of 16 entries"
+                page.locator("#remove-group").click()
+                page.locator("#artifact-events").click()
+                assert page.locator("#entry-count").inner_text() == "7 of 16 entries"
+                page.locator("#remove-group").click()
+                page.locator("#unassigned-filter").click()
+                assert page.locator("#entry-count").inner_text() == "1 of 16 entries"
+                page.locator(".entry-link").first.click()
+                assert "no explicit deployment name" in page.locator("#detail-meta").inner_text()
+                page.locator("#detail-close").click()
+                page.locator("#remove-group").click()
+                page.locator(".artifact-row").filter(has_text="portal.ear").click()
+                assert page.locator("#artifact-name").inner_text() == "portal.ear"
+                assert "INSTALL" in page.locator("#attempt-facts").inner_text()
+                assert "Datasource / naming evidence" in page.locator("#attempt-signals").inner_text()
+                page.locator("#attempt-events").click()
+                assert page.locator("#entry-count").inner_text() == "3 of 16 entries"
+                page.locator("#remove-group").click()
+
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.wait_for_timeout(300)
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

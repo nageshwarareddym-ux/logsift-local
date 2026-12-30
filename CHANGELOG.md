@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-31
+
+- Add WildFly/JBoss artifact-level deployment lifecycle correlation, including phase failures, successful attempts, rollbacks, stops, undeployments and later observed success.
+- Preserve EAR subdeployment context, correlate unique runtime-name aliases, and keep ambiguous/missing-name events unassigned.
+- Surface exception-class evidence and heuristic troubleshooting clues with read-only checks; do not assume a cause or execute remediation.
+- Add an interactive deployment triage panel, per-artifact/attempt/unassigned event filters, enriched CSV/JSON exports (schema version 3), synthetic incident fixture and regression tests.
+- Document single-server scope, incomplete attempt semantics and safe administrator verification.
+
+
 ## 0.2.0 — 2026-12-31
 
 - Added Spring Boot and WildFly/JBoss EAP common text log layouts, including time-only console events.

@@ -1,0 +1,23 @@
+2026-12-30 06:00:00,101 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-1) WFLYSRV0027: Starting deployment of "billing-v2.war" (runtime-name: "billing.war")
+2026-12-30 06:00:00,120 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-3) WFLYSRV0027: Starting deployment of "portal.ear" (runtime-name: "portal.ear")
+2026-12-30 06:00:01,200 ERROR [org.jboss.msc.service.fail] (MSC service thread 1-2) MSC000001: Failed to start service jboss.deployment.unit."billing.war".POST_MODULE: WFLYSRV0153: Failed to process phase POST_MODULE of deployment "billing.war"
+    Caused by: java.lang.NoClassDefFoundError: com/example/billing/DemoDependency
+        at com.example.billing.DemoBoot.start(DemoBoot.java:20)
+    Caused by: java.lang.ClassNotFoundException: com.example.billing.DemoDependency
+        at com.example.mock.DemoModuleLoader.load(DemoModuleLoader.java:11)
+2026-12-30 06:00:01,500 ERROR [org.jboss.as.controller.management-operation] (management-handler-thread - 1) WFLYCTL0013: Operation ("deploy") failed - address: ([("deployment" => "billing-v2.war")]) - failure description: {"WFLYCTL0080: Failed services" => {"demo.billing" => "Synthetic missing class"}}
+2026-12-30 06:00:02,101 ERROR [org.jboss.as.server] (management-handler-thread - 1) WFLYSRV0021: Deploy of deployment "billing-v2.war" was rolled back with the following failure message: Synthetic deployment failure
+2026-12-30 06:00:02,320 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-1) WFLYSRV0028: Stopped deployment billing-v2.war (runtime-name: billing.war) in 219ms
+2026-12-30 06:00:02,500 ERROR [org.jboss.msc.service.fail] (MSC service thread 1-3) MSC000001: Failed to start service jboss.deployment.subunit."portal.ear"."web.war".INSTALL: WFLYSRV0153: Failed to process phase INSTALL of subdeployment "web.war" of deployment "portal.ear"
+    Caused by: javax.naming.NameNotFoundException: Synthetic datasource java:/DemoPortalDS unavailable
+    Caused by: java.sql.SQLNonTransientConnectionException: Synthetic connection refused
+    IJ000453: Synthetic connection acquisition failure
+2026-12-30 06:00:03,200 ERROR [org.jboss.as.server] (Controller Boot Thread) WFLYSRV0021: Deploy of deployment "portal.ear" was rolled back with the following failure message: WFLYCTL0180: Services with missing/unavailable dependencies
+2026-12-30 06:01:00,200 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-2) WFLYSRV0027: Starting deployment of "reporting.war" (runtime-name: "reporting.war")
+2026-12-30 06:01:01,500 INFO  [org.jboss.as.server] (Controller Boot Thread) WFLYSRV0010: Deployed "reporting.war" (runtime-name: "reporting.war")
+2026-12-30 06:01:02,000 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-4) WFLYSRV0027: Starting deployment of "inventory.war" (runtime-name: "inventory.war")
+2026-12-30 06:02:00,100 INFO  [org.jboss.as.server.deployment] (MSC service thread 1-1) WFLYSRV0027: Starting deployment of "billing-v2.war" (runtime-name: "billing.war")
+2026-12-30 06:02:01,400 INFO  [org.jboss.as.server] (management-handler-thread - 2) WFLYSRV0010: Deployed "billing-v2.war" (runtime-name: "billing.war")
+2026-12-30 06:02:02,000 ERROR [org.jboss.as.controller.management-operation] (management-handler-thread - 2) WFLYCTL0013: Operation ("add") failed - address: ([("subsystem" => "datasources"), ("data-source" => "DemoDS")]) - failure description: Synthetic driver missing
+2026-12-30 06:02:03,000 ERROR [org.jboss.as.server] (ServerService Thread Pool -- 2) WFLYSRV0153: Failed to process phase PARSE of synthetic deployment (artifact not included in extract)
+2026-12-30 06:03:00,000 INFO  [org.jboss.as.server] (management-handler-thread - 2) WFLYSRV0009: Undeployed "reporting.war" (runtime-name: "reporting.war")

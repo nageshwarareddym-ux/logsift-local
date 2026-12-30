@@ -4,6 +4,8 @@ LogSift Local supports the common default text layouts used by Spring Boot and W
 
 ## For JBoss / WildFly administrators
 
+For deployment-related issues, begin with the [deployment triage guide](deployment-triage.md).
+
 1. Work from an authorized, local log extract (for example a small `server.log` excerpt). Do not upload corporate logs into public GitHub issues.
 2. Set the timezone that the server actually used for date-stamped entries without a timezone; e.g. `--timezone +05:30` if the server used that offset. Time-only console events have no date, so they are displayed but excluded from the timeline.
 3. Open the dashboard or use the CLI:

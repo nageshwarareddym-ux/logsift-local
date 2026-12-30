@@ -3,7 +3,10 @@ const $ = id => document.getElementById(id);
 const LEVELS = ["FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE", "UNKNOWN"];
 const fmt = new Intl.NumberFormat("en");
 const FORMATS = {"spring-boot":"Spring Boot","wildfly-jboss":"WildFly / JBoss","json":"JSON","http-access":"HTTP access","text":"Plain text","unknown":"Unknown"};
-const state = {report: null, file: "", page: 0, size: 25, group: null, code: null, allIssues: false, allCodes: false, busy: false};
+const state = {report: null, file: "", page: 0, size: 25, group: null, code: null, deploymentFilter: null, allIssues: false, allCodes: false, busy: false,
+  selectedArtifact: null, selectedAttempt: null, artifactPage: 0, attemptPage: 0};
+const OUTCOMES = {"incomplete":"Incomplete", "failed":"Failed", "rolled-back":"Rolled back", "deployed":"Deployed", "not-observed":"Not observed"};
+const EVENT_NAMES = {"started":"Start observed","phase-failed":"Phase failure","failed":"Failure","rolled-back":"Rollback","deployed":"Deployed","redeployed":"Redeployed","stopped":"Stopped","undeployed":"Undeployed","undeploy-rollback":"Undeploy rollback","replacement":"Replacement","replacement-rollback":"Replacement rollback"};
 const safe = value => value == null ? "" : String(value);
 function el(tag, cls, text) {
   const item = document.createElement(tag);
@@ -22,7 +25,7 @@ function setStatus(message, error = false) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ["analyze", "demo", "middleware-demo", "file-input", "naive-offset"]) $(id).disabled = busy;
+  for (const id of ["analyze", "demo", "middleware-demo", "deployment-demo", "file-input", "naive-offset"]) $(id).disabled = busy;
   $("dropzone").setAttribute("aria-busy", String(busy));
   $("analyze").textContent = busy ? "Analyzing…" : "Analyze logs →";
   for (const id of ["clear", "export-csv", "export-json"]) $(id).disabled = busy || !state.report;
@@ -31,6 +34,8 @@ function resetFilters() {
   state.page = 0;
   state.group = null;
   state.code = null;
+  state.deploymentFilter = null;
+  state.selectedArtifact = null; state.selectedAttempt = null; state.artifactPage = 0; state.attemptPage = 0;
   state.allIssues = false;
   state.allCodes = false;
   $("search").value = "";
@@ -179,11 +184,11 @@ function renderIssues() {
     button.type="button";
     const severity=el("div");severity.append(pill(group.level));
     const desc=el("span","issue-description");
-    desc.append(el("span","issue-message",group.example),el("span","issue-context",[group.source||"Unknown source",group.subsystem,group.application,"First example line "+group.lines[0]].filter(Boolean).join(" · ")));
+    desc.append(el("span","issue-message",group.example),el("span","issue-context",[group.source||"Unknown source",group.subsystem,group.application,group.deployment_name,"First example line "+group.lines[0]].filter(Boolean).join(" · ")));
     const count=el("span","occurrences");count.append(el("strong",null,fmt.format(group.count)),document.createTextNode(group.count===1?"occurrence":"occurrences"));
     button.append(severity,desc,count,el("span","issue-arrow","›"));
     button.addEventListener("click",()=>{
-      state.group=group.id;state.code=null;state.page=0;$("search").value="";$("level-filter").value="";$("format-filter").value="";
+      state.group=group.id;state.code=null;state.deploymentFilter=null;state.page=0;$("search").value="";$("level-filter").value="";$("format-filter").value="";
       renderFilters();renderIssues();renderEntries();
       $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
     });
@@ -191,7 +196,7 @@ function renderIssues() {
   }
 }
 function selectDiagnostic(format, code) {
-  state.group=null;state.code=code;state.page=0;
+  state.group=null;state.code=code;state.deploymentFilter=null;state.page=0;
   $("search").value="";$("level-filter").value="";$("format-filter").value=format;
   renderFilters();renderIssues();renderEntries();
   $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
@@ -225,17 +230,121 @@ function renderDiagnostics() {
 function renderFilters() {
   renderSeverity();renderDiagnostics();
   const group=state.report?.issues.find(g=>g.id===state.group);
-  $("group-filter").hidden=!group&&!state.code;
-  $("group-label").textContent=group?"Issue group: "+group.example:state.code?"Message code: "+state.code:"";
+  $("group-filter").hidden=!group&&!state.code&&!state.deploymentFilter;
+  $("group-label").textContent=group?"Issue group: "+group.example:state.code?"Message code: "+state.code:state.deploymentFilter?state.deploymentFilter.label:"";
+}
+function outcomePill(outcome) {
+  return el("span","outcome-pill outcome-"+outcome,OUTCOMES[outcome]||outcome);
+}
+function chooseArtifact(artifact) {
+  state.selectedArtifact=artifact.id;
+  const ordered=[...artifact.attempts].reverse();
+  const preferred=ordered.find(a=>a.outcome==="failed"||a.outcome==="rolled-back")||ordered[0];
+  state.selectedAttempt=preferred?.id||null;
+  state.attemptPage=preferred?Math.floor(ordered.indexOf(preferred)/4):0;
+}
+function filterDeployment(type,id,label) {
+  state.deploymentFilter={type,id,label};state.group=null;state.code=null;state.page=0;
+  $("search").value="";$("format-filter").value="";$("level-filter").value="";
+  renderFilters();renderIssues();renderEntries();
+  $("entries-panel").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderDeployments() {
+  const data=state.report?.deployments;
+  const summary=data?.summary;
+  const artifacts=data?.artifacts||[];
+  const summaryEl=$("deployment-summary");
+  summaryEl.replaceChildren();
+  $("deployment-empty").hidden=!!summary?.events;
+  $("deployment-grid").hidden=!artifacts.length;
+  summaryEl.hidden=!summary?.events;
+  $("unassigned-filter").hidden=!summary?.unassigned_events;
+  $("unassigned-filter").textContent=summary?fmt.format(summary.unassigned_events)+" unassigned event"+(summary.unassigned_events===1?"":"s"):"";
+  if(!summary?.events)return;
+  for(const [label,value,cls] of [["Artifacts",summary.artifacts,""],["Observed attempts",summary.attempts,""],["Failed / rolled back",summary.failed_attempts,"failure"],["Later success observed",summary.recovery_observed_artifacts,"success"]]) {
+    const metric=el("div","deployment-metric "+cls);metric.append(el("span",null,label),el("strong",null,fmt.format(value)));summaryEl.append(metric);
+  }
+  if(!artifacts.length)return;
+  let selected=artifacts.find(a=>a.id===state.selectedArtifact);
+  if(!selected){selected=artifacts[0];chooseArtifact(selected);}
+  const perPage=6;
+  state.artifactPage=Math.max(0,Math.min(state.artifactPage,Math.ceil(artifacts.length/perPage)-1));
+  const start=state.artifactPage*perPage,end=Math.min(start+perPage,artifacts.length);
+  $("artifact-count").textContent=fmt.format(artifacts.length);
+  $("artifact-page-label").textContent=(start+1)+"–"+end+" of "+artifacts.length;
+  $("artifact-prev").disabled=start===0;$("artifact-next").disabled=end===artifacts.length;
+  const root=$("deployment-artifacts-list");root.replaceChildren();
+  for(const artifact of artifacts.slice(start,end)) {
+    const button=el("button","artifact-row"+(artifact.id===selected.id?" active":""));button.type="button";
+    button.setAttribute("aria-pressed",String(artifact.id===selected.id));
+    const head=el("span","artifact-row-head");head.append(el("strong",null,artifact.name),outcomePill(artifact.latest_outcome));
+    const context=el("span","artifact-row-context",artifact.attempt_count+" attempt"+(artifact.attempt_count===1?"":"s")+" · "+artifact.failed_attempts+" failed · "+(EVENT_NAMES[artifact.last_event]||artifact.last_event));
+    button.append(head,context);
+    if(artifact.recovery_observed)button.append(el("span","recovery-note","Later deployment success observed"));
+    button.addEventListener("click",()=>{chooseArtifact(artifact);renderDeployments();});
+    root.append(button);
+  }
+  $("artifact-name").textContent=selected.name;
+  $("artifact-context").textContent=(selected.runtime_names.length?"Runtime: "+selected.runtime_names.join(", ")+" · ":"")+"Last event: "+(EVENT_NAMES[selected.last_event]||selected.last_event)+" · line "+selected.last_line;
+  const attempts=[...selected.attempts].reverse();
+  const size=4;
+  state.attemptPage=Math.max(0,Math.min(state.attemptPage,Math.ceil(attempts.length/size)-1));
+  const aStart=state.attemptPage*size,aEnd=Math.min(aStart+size,attempts.length);
+  $("attempt-count").textContent=fmt.format(attempts.length);
+  $("attempt-page-label").textContent=attempts.length?(aStart+1)+"–"+aEnd+" of "+attempts.length:"No attempts";
+  $("attempt-pagination").hidden=attempts.length<=size;
+  $("attempt-prev").disabled=aStart===0;$("attempt-next").disabled=aEnd===attempts.length;
+  const attemptRoot=$("deployment-attempt-list");attemptRoot.replaceChildren();
+  let selectedAttempt=attempts.find(a=>a.id===state.selectedAttempt);
+  if(!selectedAttempt&&attempts.length){chooseArtifact(selected);selectedAttempt=attempts.find(a=>a.id===state.selectedAttempt);}
+  for(const attempt of attempts.slice(aStart,aEnd)) {
+    const button=el("button","attempt-row"+(attempt.id===state.selectedAttempt?" active":""));button.type="button";
+    button.setAttribute("aria-pressed",String(attempt.id===state.selectedAttempt));
+    const metadata=el("span","attempt-row-text");
+    metadata.append(el("strong",null,"Attempt "+attempt.number),el("span",null,(attempt.start_observed?"Start observed":"Start missing")+" · lines "+attempt.first_line+"–"+attempt.last_line));
+    button.append(metadata,outcomePill(attempt.outcome));
+    button.addEventListener("click",()=>{state.selectedAttempt=attempt.id;renderDeployments();});
+    attemptRoot.append(button);
+  }
+  if(!attempts.length)attemptRoot.append(el("div","empty-diagnostic","Only lifecycle events were observed; no deployment attempt was identified."));
+  $("attempt-evidence").hidden=!selectedAttempt;
+  if(!selectedAttempt)return;
+  $("attempt-heading").textContent="Attempt "+selectedAttempt.number+" evidence";
+  const facts=$("attempt-facts");facts.replaceChildren();
+  const values=[["Outcome",OUTCOMES[selectedAttempt.outcome]],["Start",selectedAttempt.start_observed?"Observed at line "+selectedAttempt.start_line:"Not captured"],
+    ["Observed duration",selectedAttempt.duration_seconds==null?"Not available":selectedAttempt.duration_seconds+" s"],
+    ["Phase",selectedAttempt.phases.join(", ")||"Not captured"],["Child modules",selectedAttempt.subdeployments.join(", ")],
+    ["Message codes",selectedAttempt.message_codes.join(", ")],["Exceptions",selectedAttempt.exceptions.join(", ")]];
+  for(const [label,value] of values)if(value)facts.append(el("dt",null,label),el("dd",null,value));
+  const signals=$("attempt-signals");signals.replaceChildren();
+  if(selectedAttempt.signals.length) {
+    signals.append(el("h4","signal-heading","Evidence-based checks"));
+    for(const clue of selectedAttempt.signals) {
+      const row=el("div","deployment-clue");const title=el("div","clue-title");
+      title.append(el("strong",null,clue.label),el("span",null,"Line "+clue.line));
+      row.append(title,el("p","clue-match","Matched: "+clue.match),el("p","clue-check",clue.check));
+      signals.append(row);
+    }
+  } else {
+    signals.append(el("p","empty-diagnostic",selectedAttempt.failure_events?"No specific clue matched. Inspect the full failure description and nested causes.":"No failure clues in this observed attempt."));
+  }
 }
 function openDetail(entry) {
   $("detail-line").textContent="LINE "+entry.line;
   const meta=$("detail-meta");meta.replaceChildren(pill(entry.level),document.createTextNode("  "+timeLabel(entry.timestamp,entry.clock_time)+"  ·  "+(FORMATS[entry.format]||entry.format)));
   const grid=el("dl","detail-grid");
-  for(const [label,value] of [["Logger / source",entry.source],["Thread",entry.thread],["Application",entry.application],["PID",entry.pid],["Message codes",entry.message_codes?.join(", ")],["Subsystem",entry.subsystem]]) {
+  for(const [label,value] of [["Logger / source",entry.source],["Thread",entry.thread],["Application",entry.application],["PID",entry.pid],["Message codes",entry.message_codes?.join(", ")],["Subsystem",entry.subsystem],["Deployment",entry.deployment_name],["Deployment event",EVENT_NAMES[entry.deployment_event]],["Deployment phase",entry.deployment_phase],["Child modules",entry.deployment_subdeployments?.join(", ")],["Deployment exceptions",entry.deployment_exceptions?.join(", ")],["Assignment",entry.deployment_unassigned_reason]]) {
     if(value)grid.append(el("dt",null,label),el("dd",null,value));
   }
   meta.append(grid);
+  if(entry.deployment_signal_evidence?.length){
+    const clues=el("div","detail-clues");
+    for(const signal of entry.deployment_signal_evidence) {
+      const label=state.report.deployments.signal_catalog[signal.id]?.label||signal.id;
+      clues.append(el("p",null,label+" · matched "+signal.match));
+    }
+    meta.append(clues);
+  }
   $("detail-message").textContent=entry.message;
   $("detail-extra-section").hidden=!entry.detail;
   $("detail-extra").textContent=entry.detail;
@@ -249,8 +358,12 @@ function renderEntries() {
     if (level && e.level!==level) return false;
     if (format && e.format!==format) return false;
     if (state.code && !e.message_codes?.includes(state.code)) return false;
+    const deployment=state.deploymentFilter;
+    if (deployment?.type==="artifact" && e.deployment_id!==deployment.id) return false;
+    if (deployment?.type==="attempt" && e.deployment_attempt_id!==deployment.id) return false;
+    if (deployment?.type==="unassigned" && !e.deployment_unassigned_reason) return false;
     if (state.group && e.group_id!==state.group) return false;
-    return !query || [e.message,e.source,e.detail,e.timestamp,e.level,e.line,e.thread,e.application,e.pid,e.message_codes,e.subsystem,e.clock_time,e.format].some(v=>safe(v).toLowerCase().includes(query));
+    return !query || [e.message,e.source,e.detail,e.timestamp,e.level,e.line,e.thread,e.application,e.pid,e.message_codes,e.subsystem,e.clock_time,e.format,e.deployment_name,e.deployment_event,e.deployment_phase,e.deployment_subdeployments,e.deployment_exceptions,e.deployment_signals].some(v=>safe(v).toLowerCase().includes(query));
   });
   state.page=Math.min(state.page,Math.max(0,Math.ceil(entries.length/state.size)-1));
   const a=state.page*state.size,b=Math.min(a+state.size,entries.length);
@@ -272,7 +385,7 @@ function renderEntries() {
   $("page-summary").textContent=entries.length?"Showing "+fmt.format(a+1)+"–"+fmt.format(b)+" of "+fmt.format(entries.length):"No entries";
   $("prev").disabled=state.page===0;$("next").disabled=b>=entries.length;
 }
-function render(){renderMetrics();drawTimeline();renderFilters();renderIssues();renderEntries();}
+function render(){renderMetrics();drawTimeline();renderDeployments();renderFilters();renderIssues();renderEntries();}
 function csvCell(value) {
   let str=safe(value);
   if (/^[=+\-@]/.test(str.trimStart()) || /^[\t\r\n]/.test(str)) str="'"+str;
@@ -280,8 +393,8 @@ function csvCell(value) {
 }
 function exportReport(kind) {
   if(!state.report)return;
-  const cols=["line","timestamp","level","source","message","detail","format","application","pid","thread","clock_time","message_code","subsystem","message_codes"];
-  const data=kind==="json"?JSON.stringify(state.report,null,2):[cols.map(csvCell).join(","),...state.report.entries.map(e=>cols.map(c=>csvCell(c==="message_codes"?e[c]?.join(";"):e[c])).join(","))].join("\r\n");
+  const cols=["line","timestamp","level","source","message","detail","format","application","pid","thread","clock_time","message_code","subsystem","message_codes","deployment_name","deployment_id","deployment_attempt_id","deployment_event","deployment_phase","deployment_subdeployments","deployment_exceptions","deployment_signals","deployment_unassigned_reason"];
+  const data=kind==="json"?JSON.stringify(state.report,null,2):[cols.map(csvCell).join(","),...state.report.entries.map(e=>cols.map(c=>csvCell(Array.isArray(e[c])?e[c].join(";"):e[c])).join(","))].join("\r\n");
   const blob=new Blob([data],{type:kind==="json"?"application/json":"text/csv;charset=utf-8"});
   const url=URL.createObjectURL(blob),link=el("a");
   link.href=url;link.download="logsift-report."+kind;document.body.append(link);link.click();link.remove();
@@ -290,6 +403,21 @@ function exportReport(kind) {
 $("analyze").addEventListener("click",()=>analyzeText($("log-input").value,"Pasted logs"));
 $("demo").addEventListener("click",()=>loadDemo());
 $("middleware-demo").addEventListener("click",()=>loadDemo("middleware.log"));
+$("deployment-demo").addEventListener("click",()=>loadDemo("deployment-incidents.log"));
+$("artifact-prev").addEventListener("click",()=>{state.artifactPage--;renderDeployments();});
+$("artifact-next").addEventListener("click",()=>{state.artifactPage++;renderDeployments();});
+$("attempt-prev").addEventListener("click",()=>{state.attemptPage--;renderDeployments();});
+$("attempt-next").addEventListener("click",()=>{state.attemptPage++;renderDeployments();});
+$("unassigned-filter").addEventListener("click",()=>filterDeployment("unassigned",null,"Unassigned deployment events"));
+$("artifact-events").addEventListener("click",()=>{
+  const a=state.report?.deployments.artifacts.find(a=>a.id===state.selectedArtifact);
+  if(a)filterDeployment("artifact",a.id,"Deployment: "+a.name);
+});
+$("attempt-events").addEventListener("click",()=>{
+  const a=state.report?.deployments.artifacts.find(a=>a.id===state.selectedArtifact);
+  const attempt=a?.attempts.find(a=>a.id===state.selectedAttempt);
+  if(attempt)filterDeployment("attempt",attempt.id,a.name+" · attempt "+attempt.number);
+});
 $("clear").addEventListener("click",clearReport);
 $("file-input").addEventListener("change",e=>{const f=e.target.files[0];e.target.value="";openFile(f);});
 const dropzone=$("dropzone");
@@ -299,7 +427,7 @@ dropzone.addEventListener("drop",e=>openFile(e.dataTransfer.files[0]));
 $("search").addEventListener("input",()=>{state.page=0;renderEntries();});
 $("level-filter").addEventListener("change",()=>{state.page=0;state.group=null;state.code=null;renderFilters();renderIssues();renderEntries();});
 $("format-filter").addEventListener("change",()=>{state.page=0;state.group=null;state.code=null;renderFilters();renderIssues();renderEntries();});
-$("remove-group").addEventListener("click",()=>{state.group=null;state.code=null;state.page=0;renderFilters();renderIssues();renderEntries();});
+$("remove-group").addEventListener("click",()=>{state.group=null;state.code=null;state.deploymentFilter=null;state.page=0;renderFilters();renderIssues();renderEntries();});
 $("more-codes").addEventListener("click",()=>{state.allCodes=!state.allCodes;renderDiagnostics();});
 $("more-issues").addEventListener("click",()=>{state.allIssues=!state.allIssues;renderIssues();});
 $("prev").addEventListener("click",()=>{state.page--;renderEntries();});

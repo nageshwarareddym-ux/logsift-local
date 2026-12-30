@@ -13,3 +13,6 @@ logsift-report.*
 !examples/spring-boot.log
 !examples/wildfly-server.log
 !logsift/static/middleware.log
+
+!examples/deployment-incidents.log
+!logsift/static/deployment-incidents.log
