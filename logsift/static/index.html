@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LogSift Local — Log analyzer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><span>LogSift<span class="brand-local">LOCAL</span></span></a>
+      <p class="sidebar-caption">Log workspace</p>
+      <div class="nav-current"><span class="nav-icon" aria-hidden="true">▤</span> Overview</div>
+      <section class="input-section">
+        <h2>Analyze logs</h2>
+        <label id="dropzone" class="dropzone" for="file-input">
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <strong>Choose a log file</strong>
+          <span>or drag and drop it here</span>
+          <span class="file-limit">UTF-8 · Up to 10 MiB</span>
+        </label>
+        <input id="file-input" type="file" accept=".log,.txt,.json,.jsonl,.out,.err,text/plain,application/json">
+        <div class="or"><span></span>or paste logs<span></span></div>
+        <label for="log-input" class="sr-only">Paste log text</label>
+        <textarea id="log-input" placeholder="2026-12-30T09:01:49Z ERROR [api] Request timed out…" rows="5" spellcheck="false"></textarea>
+        <button id="analyze" class="primary" type="button">Analyze logs <span aria-hidden="true">→</span></button>
+        <button id="demo" class="secondary-dark" type="button">Load demo logs</button>
+        <p id="input-status" class="input-status" role="status" aria-live="polite"></p>
+      </section>
+      <div class="privacy">
+        <div class="privacy-title"><span class="privacy-dot"></span> Local processing</div>
+        <p>No API keys or external requests. Common credentials are masked by default.</p>
+        <p class="privacy-note">Redaction is best effort. Review before sharing reports.</p>
+      </div>
+      <div class="version">v0.1.0 <span>•</span> Open source</div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div><span class="crumb">Workspace</span><span class="crumb-sep">/</span><span class="crumb-current">Overview</span></div>
+        <div class="local-status"><span class="privacy-dot"></span> Running locally</div>
+      </header>
+      <div class="content">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">LOG ANALYSIS</div>
+            <h1>Find the signal in your logs.</h1>
+            <p id="source-name" class="source-name">Loading demo data…</p>
+          </div>
+          <div class="export-actions">
+            <button type="button" id="clear" class="button-light" disabled>Clear</button>
+            <button type="button" id="export-csv" class="button-light" disabled>↓ CSV</button>
+            <button type="button" id="export-json" class="button-dark" disabled>↓ JSON</button>
+          </div>
+        </header>
+        <section aria-label="Analysis overview" class="metrics">
+          <article class="metric"><div class="metric-label"><span class="metric-icon total-icon">▤</span> Total entries</div><div id="metric-total" class="metric-value">—</div><p id="metric-lines">Log events parsed</p></article>
+          <article class="metric"><div class="metric-label"><span class="metric-icon error-icon">!</span> Errors &amp; fatal</div><div id="metric-errors" class="metric-value">—</div><p id="metric-error-percent">Share of entries</p></article>
+          <article class="metric"><div class="metric-label"><span class="metric-icon warning-icon">!</span> Warnings</div><div id="metric-warnings" class="metric-value">—</div><p>Potential issues</p></article>
+          <article class="metric"><div class="metric-label"><span class="metric-icon issue-icon">≋</span> Issue groups</div><div id="metric-groups" class="metric-value">—</div><p>Distinct warning/error patterns</p></article>
+        </section>
+        <div class="dashboard-row">
+          <section class="panel activity-panel">
+            <header class="panel-header">
+              <div><h2>Event activity</h2><p id="timeline-caption">Events by time (UTC)</p></div>
+              <div class="legend"><span><i class="swatch error"></i> Errors</span><span><i class="swatch warn"></i> Warnings</span><span><i class="swatch other"></i> Other</span></div>
+            </header>
+            <div class="chart-wrap"><canvas id="timeline" aria-label="Stacked bar chart of log events by time (UTC)" role="img"></canvas><div id="chart-empty" class="chart-empty" hidden>No timestamped entries</div></div>
+            <div id="chart-summary" class="chart-summary"></div>
+          </section>
+          <section class="panel severity-panel">
+            <header class="panel-header"><div><h2>Severity breakdown</h2><p>Select a severity to filter</p></div></header>
+            <div id="severity-list" class="severity-list"></div>
+          </section>
+        </div>
+        <section class="panel issues-panel">
+          <header class="panel-header"><div><h2>Recurring issues</h2><p>Similar warnings and errors grouped by message pattern.</p></div><span id="issue-count" class="subtle-badge">0 groups</span></header>
+          <div id="issue-list" class="issue-list"></div>
+          <button type="button" id="more-issues" class="text-button" hidden></button>
+        </section>
+        <section id="entries-panel" class="panel entries-panel">
+          <header class="panel-header entries-head">
+            <div><h2>Log entries</h2><p id="entry-count">Explore parsed and redacted events.</p></div>
+            <div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search logs…" aria-label="Search log entries"></label>
+              <select id="level-filter" aria-label="Filter by severity"><option value="">All severities</option><option>FATAL</option><option>ERROR</option><option>WARN</option><option>INFO</option><option>DEBUG</option><option>TRACE</option><option>UNKNOWN</option></select>
+            </div>
+          </header>
+          <div id="group-filter" class="group-filter" hidden><span id="group-label"></span><button type="button" id="remove-group">Remove ×</button></div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th scope="col">Line</th><th scope="col">Timestamp (UTC)</th><th scope="col">Level</th><th scope="col">Source</th><th scope="col">Message</th></tr></thead>
+              <tbody id="entries"></tbody>
+            </table>
+          </div>
+          <footer class="pagination"><span id="page-summary">No entries</span><div><button id="prev" type="button" disabled>← Previous</button><button id="next" type="button" disabled>Next →</button></div></footer>
+        </section>
+        <footer class="footnote">Timestamps without a time zone are treated as UTC. Issue grouping and redaction are heuristic; verify findings against your original logs.</footer>
+      </div>
+    </main>
+  </div>
+  <dialog id="detail">
+    <div class="detail-header"><div><p class="eyebrow" id="detail-line"></p><h2>Log entry</h2></div><button id="detail-close" type="button" aria-label="Close entry">×</button></div>
+    <div id="detail-meta"></div>
+    <h3>Message</h3><pre id="detail-message"></pre>
+    <div id="detail-extra-section"><h3>Additional context</h3><pre id="detail-extra"></pre></div>
+  </dialog>
+</body>
+</html>

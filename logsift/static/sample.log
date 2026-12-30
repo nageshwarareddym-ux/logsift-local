@@ -1,0 +1,32 @@
+2026-12-30T09:00:00Z INFO [gateway] HTTP listener started on port 8080
+2026-12-30T09:00:05Z INFO [auth] Session store ready
+2026-12-30T09:00:14Z DEBUG [worker] Polling queue depth 3
+2026-12-30T09:00:27Z INFO [api] GET /health completed in 12 ms
+2026-12-30T09:01:04Z INFO [orders] Order 1042 created
+2026-12-30T09:01:33Z WARN [database] Connection pool acquisition took 950 ms
+2026-12-30T09:01:49Z ERROR [payments] Upstream payment request 8391 timed out after 3000 ms
+2026-12-30T09:02:10Z INFO [gateway] Request completed in 85 ms
+2026-12-30T09:02:24Z ERROR [payments] Upstream payment request 8392 timed out after 3000 ms
+2026-12-30T09:02:36Z WARN [database] Connection pool acquisition took 1170 ms
+2026-12-30T09:03:05Z ERROR [payments] Upstream payment request 8393 timed out after 3000 ms
+2026-12-30T09:03:11Z ERROR [worker] Job 2961 failed: queue unavailable
+    at worker.process (jobs.py:148)
+    at worker.run (jobs.py:77)
+2026-12-30T09:03:45Z INFO [auth] Login succeeded for demo@example.invalid
+2026-12-30T09:04:02Z WARN [database] Connection pool acquisition took 1450 ms
+2026-12-30T09:04:12Z ERROR [payments] Upstream payment request 8394 timed out after 3000 ms
+2026-12-30T09:04:36Z WARN [gateway] Request rate limit exceeded for 192.0.2.42
+2026-12-30T09:05:08Z ERROR [worker] Job 2962 failed: queue unavailable
+2026-12-30T09:05:21Z INFO [gateway] GET /health completed in 23 ms
+{"timestamp":"2026-12-30T09:05:48Z","level":"warning","service":"database","message":"Connection pool acquisition took 1230 ms","request_id":"demo-33"}
+{"timestamp":"2026-12-30T09:06:00Z","level":"error","service":"payments","message":"Upstream payment request 8395 timed out after 3000 ms","token":"demo-not-a-real-secret"}
+2026-12-30T09:06:23Z INFO [worker] Queue reconnected
+2026-12-30T09:06:39Z INFO [database] Connection pool stabilized
+2026-12-30T09:07:01Z INFO [payments] Payment provider recovered
+2026-12-30T09:07:22Z INFO [orders] Order 1043 created
+2026-12-30T09:07:46Z DEBUG [worker] Polling queue depth 0
+2026-12-30T09:08:12Z INFO [gateway] GET /health completed in 11 ms
+2026-12-30T09:08:42Z WARN [gateway] Request rate limit exceeded for 192.0.2.43
+2026-12-30T09:09:00Z INFO [gateway] Request completed in 32 ms
+2026-12-30T09:09:34Z INFO [auth] Session expired
+2026-12-30T09:10:05Z INFO [gateway] GET /health completed in 9 ms

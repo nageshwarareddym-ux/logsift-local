@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.env
+*.log
+!examples/sample.log
+!logsift/static/sample.log
+logsift-report.*
+.DS_Store
